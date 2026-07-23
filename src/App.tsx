@@ -384,7 +384,7 @@ export default function App() {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search tasks"
+              placeholder="Search tasks" autoComplete="off"
               aria-label="Search tasks"
             />
           </div>
