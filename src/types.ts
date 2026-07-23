@@ -35,7 +35,7 @@ function isoDaysFromNow(days: number): string {
 export const SEED_TASKS: Task[] = [
   {
     id: 't1',
-    title: 'Create packing checklist for weekend trip',
+    title: 'Create packing checklist for the weekend trip',
     completed: false,
     listId: 'personal',
     dueDate: isoDaysFromNow(0),
