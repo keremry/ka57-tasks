@@ -1,6 +1,6 @@
 # ka57 Tasks
 
-A lightweight task manager inspired by modern productivity apps. Organize work across Inbox, Today, Upcoming, and custom lists — with search, completion history, and local persistence.
+A focused task manager inspired by modern productivity apps. Organize work across Inbox, Today, Upcoming, and custom lists — with search, completion history, and local persistence.
 
 ## Features
 
