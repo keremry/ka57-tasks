@@ -1,31 +1,57 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import {
   LISTS,
+  PRIORITY_META,
+  PRIORITY_RANK,
   SEED_TASKS,
   formatLongDate,
   formatShortDate,
   isToday,
   isUpcoming,
+  normalizeTask,
   todayISO,
   uid,
   type Filter,
   type ListId,
+  type Priority,
   type Task,
 } from './types'
 import './App.css'
 
-const STORAGE_KEY = 'ka57-tasks-v1'
+const STORAGE_KEY = 'ka57-tasks-v2'
+const THEME_KEY = 'ka57-theme'
 
 function loadTasks(): Task[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem('ka57-tasks-v1')
     if (!raw) return SEED_TASKS
-    const parsed = JSON.parse(raw) as Task[]
+    const parsed = JSON.parse(raw) as Partial<Task>[]
     if (!Array.isArray(parsed)) return SEED_TASKS
-    return parsed
+    return parsed.map((item, index) =>
+      normalizeTask(
+        {
+          id: String(item.id ?? uid()),
+          title: String(item.title ?? 'Untitled'),
+          completed: item.completed,
+          listId: item.listId,
+          dueDate: item.dueDate ?? null,
+          priority: item.priority,
+          order: item.order,
+          createdAt: item.createdAt,
+          completedAt: item.completedAt ?? null,
+        },
+        index,
+      ),
+    )
   } catch {
     return SEED_TASKS
   }
+}
+
+function loadTheme(): 'light' | 'dark' {
+  const saved = localStorage.getItem(THEME_KEY)
+  if (saved === 'dark' || saved === 'light') return saved
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
 function IconInbox() {
@@ -128,13 +154,43 @@ function IconDocs() {
   )
 }
 
+function IconSun() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.2 5.2l1.8 1.8M17 17l1.8 1.8M17 7l1.8-1.8M5.2 18.8 7 17" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function IconMoon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <path d="M19 14.5A7.5 7.5 0 1 1 9.5 5 6 6 0 0 0 19 14.5Z" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function IconGrip() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+      <circle cx="9" cy="7" r="1.3" />
+      <circle cx="15" cy="7" r="1.3" />
+      <circle cx="9" cy="12" r="1.3" />
+      <circle cx="15" cy="12" r="1.3" />
+      <circle cx="9" cy="17" r="1.3" />
+      <circle cx="15" cy="17" r="1.3" />
+    </svg>
+  )
+}
+
 function ProgressRing({ done, total }: { done: number; total: number }) {
   const r = 7
   const c = 2 * Math.PI * r
   const pct = total === 0 ? 0 : done / total
   return (
     <svg className="ring" width="18" height="18" viewBox="0 0 18 18">
-      <circle cx="9" cy="9" r={r} fill="none" stroke="rgba(0,0,0,0.08)" strokeWidth="2" />
+      <circle cx="9" cy="9" r={r} fill="none" stroke="rgba(127,127,127,0.25)" strokeWidth="2" />
       <circle
         cx="9"
         cy="9"
@@ -158,6 +214,8 @@ const FILTERS: { id: Filter; label: string; icon: () => ReactNode }[] = [
   { id: 'all', label: 'All Tasks', icon: IconAll },
 ]
 
+const PRIORITIES: Priority[] = ['none', 'low', 'medium', 'high']
+
 export default function App() {
   const [tasks, setTasks] = useState<Task[]>(loadTasks)
   const [filter, setFilter] = useState<Filter>('inbox')
@@ -166,16 +224,27 @@ export default function App() {
   const [draft, setDraft] = useState('')
   const [dueDraft, setDueDraft] = useState(todayISO())
   const [listDraft, setListDraft] = useState<ListId>('inbox')
+  const [priorityDraft, setPriorityDraft] = useState<Priority>('none')
   const [showComposer, setShowComposer] = useState(false)
   const [showLogbook, setShowLogbook] = useState(false)
+  const [showShortcuts, setShowShortcuts] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [entered, setEntered] = useState(false)
+  const [theme, setTheme] = useState<'light' | 'dark'>(loadTheme)
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [dropId, setDropId] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks))
   }, [tasks])
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme)
+    localStorage.setItem(THEME_KEY, theme)
+  }, [theme])
 
   useEffect(() => {
     const t = requestAnimationFrame(() => setEntered(true))
@@ -191,6 +260,48 @@ export default function App() {
   useEffect(() => {
     if (showComposer) inputRef.current?.focus()
   }, [showComposer])
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null
+      const typing =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+
+      if (e.key === 'Escape') {
+        setShowComposer(false)
+        setShowLogbook(false)
+        setShowShortcuts(false)
+        setSidebarOpen(false)
+        return
+      }
+
+      if (typing) return
+
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault()
+        setShowComposer(true)
+      } else if (e.key === '/' ) {
+        e.preventDefault()
+        searchRef.current?.focus()
+      } else if (e.key === 'd' || e.key === 'D') {
+        e.preventDefault()
+        setTheme((t) => (t === 'dark' ? 'light' : 'dark'))
+      } else if (e.key === '?') {
+        e.preventDefault()
+        setShowShortcuts(true)
+      } else if (e.key === '1') setFilter('inbox')
+      else if (e.key === '2') setFilter('today')
+      else if (e.key === '3') setFilter('upcoming')
+      else if (e.key === '4') setFilter('all')
+    }
+
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const openCounts = useMemo(() => {
     const open = tasks.filter((t) => !t.completed)
@@ -225,11 +336,11 @@ export default function App() {
         if (filter === 'all') {
           return (
             Number(a.completed) - Number(b.completed) ||
-            (a.dueDate || '').localeCompare(b.dueDate || '') ||
-            a.createdAt - b.createdAt
+            a.order - b.order ||
+            PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
           )
         }
-        return (a.dueDate || '').localeCompare(b.dueDate || '') || a.createdAt - b.createdAt
+        return a.order - b.order || PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
       })
   }, [tasks, filter, activeList, query])
 
@@ -248,17 +359,21 @@ export default function App() {
     e?.preventDefault()
     const title = draft.trim()
     if (!title) return
+    const minOrder = tasks.reduce((min, t) => Math.min(min, t.order), 0)
     const task: Task = {
       id: uid(),
       title,
       completed: false,
       listId: listDraft,
       dueDate: dueDraft || null,
+      priority: priorityDraft,
+      order: minOrder - 1,
       createdAt: Date.now(),
       completedAt: null,
     }
     setTasks((prev) => [task, ...prev])
     setDraft('')
+    setPriorityDraft('none')
     setShowComposer(false)
     flash('Task successfully created')
   }
@@ -282,9 +397,50 @@ export default function App() {
     flash('Task deleted')
   }
 
+  function cyclePriority(id: string) {
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== id) return t
+        const idx = PRIORITIES.indexOf(t.priority)
+        return { ...t, priority: PRIORITIES[(idx + 1) % PRIORITIES.length] }
+      }),
+    )
+  }
+
   function clearCompleted() {
     setTasks((prev) => prev.filter((t) => !t.completed))
     flash('Cleared completed tasks')
+  }
+
+  function onDragStart(id: string) {
+    setDragId(id)
+  }
+
+  function onDragOver(e: DragEvent, id: string) {
+    e.preventDefault()
+    if (id !== dropId) setDropId(id)
+  }
+
+  function onDrop(targetId: string) {
+    if (!dragId || dragId === targetId) {
+      setDragId(null)
+      setDropId(null)
+      return
+    }
+
+    setTasks((prev) => {
+      const ordered = [...prev].sort((a, b) => a.order - b.order)
+      const from = ordered.findIndex((t) => t.id === dragId)
+      const to = ordered.findIndex((t) => t.id === targetId)
+      if (from < 0 || to < 0) return prev
+      const [moved] = ordered.splice(from, 1)
+      ordered.splice(to, 0, moved)
+      return ordered.map((t, index) => ({ ...t, order: index }))
+    })
+
+    setDragId(null)
+    setDropId(null)
+    flash('Task order updated')
   }
 
   return (
@@ -313,6 +469,7 @@ export default function App() {
           >
             <IconPlus />
             New Task
+            <kbd>N</kbd>
           </button>
         </div>
 
@@ -370,6 +527,9 @@ export default function App() {
           <button type="button" onClick={clearCompleted} title="Clear completed">
             <IconTrash />
           </button>
+          <button type="button" onClick={() => setShowShortcuts(true)} title="Shortcuts">
+            ?
+          </button>
         </div>
       </aside>
 
@@ -382,14 +542,27 @@ export default function App() {
           <div className="search">
             <IconSearch />
             <input
+              ref={searchRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search tasks" autoComplete="off"
+              placeholder="Search tasks"
+              autoComplete="off"
               aria-label="Search tasks"
             />
+            <kbd>/</kbd>
           </div>
-          <div className="avatar" title="ka57">
-            K
+          <div className="top-actions">
+            <button
+              className="theme-btn"
+              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              aria-label="Toggle theme"
+              title="Toggle theme (D)"
+            >
+              {theme === 'dark' ? <IconSun /> : <IconMoon />}
+            </button>
+            <div className="avatar" title="ka57">
+              K
+            </div>
           </div>
         </header>
 
@@ -441,6 +614,16 @@ export default function App() {
                         ))}
                       </select>
                     </label>
+                    <label>
+                      Priority
+                      <select value={priorityDraft} onChange={(e) => setPriorityDraft(e.target.value as Priority)}>
+                        {PRIORITIES.map((p) => (
+                          <option key={p} value={p}>
+                            {PRIORITY_META[p].label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                     <div className="composer-actions">
                       <button type="button" className="ghost" onClick={() => setShowComposer(false)}>
                         Cancel
@@ -475,12 +658,24 @@ export default function App() {
               <ul className="task-list">
                 {visibleTasks.map((task, i) => {
                   const list = LISTS.find((l) => l.id === task.listId)
+                  const priority = PRIORITY_META[task.priority]
                   return (
                     <li
                       key={task.id}
-                      className={`task ${task.completed ? 'done' : ''}`}
+                      className={`task ${task.completed ? 'done' : ''} ${dropId === task.id ? 'drop-target' : ''} ${dragId === task.id ? 'dragging' : ''}`}
                       style={{ animationDelay: `${i * 40}ms` }}
+                      draggable={!task.completed}
+                      onDragStart={() => onDragStart(task.id)}
+                      onDragOver={(e) => onDragOver(e, task.id)}
+                      onDrop={() => onDrop(task.id)}
+                      onDragEnd={() => {
+                        setDragId(null)
+                        setDropId(null)
+                      }}
                     >
+                      <span className="grip" aria-hidden>
+                        <IconGrip />
+                      </span>
                       <button
                         className={`check ${task.completed ? 'on' : ''}`}
                         onClick={() => toggleTask(task.id)}
@@ -495,6 +690,22 @@ export default function App() {
                             <span className={`chip ${isToday(task.dueDate) ? 'today' : ''}`}>
                               {isToday(task.dueDate) ? 'Today' : formatShortDate(task.dueDate)}
                             </span>
+                          )}
+                          {task.priority !== 'none' && (
+                            <button
+                              type="button"
+                              className="chip priority"
+                              style={{ ['--chip' as string]: priority.color }}
+                              onClick={() => cyclePriority(task.id)}
+                              title="Cycle priority"
+                            >
+                              {priority.label}
+                            </button>
+                          )}
+                          {task.priority === 'none' && !task.completed && (
+                            <button type="button" className="chip faint" onClick={() => cyclePriority(task.id)}>
+                              Set priority
+                            </button>
                           )}
                           {list && filter !== 'inbox' && (
                             <span className="chip list" style={{ ['--chip' as string]: list.color }}>
@@ -570,6 +781,47 @@ export default function App() {
                 ))}
               </ul>
             )}
+          </div>
+        </div>
+      )}
+
+      {showShortcuts && (
+        <div className="modal-root" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+          <button className="scrim" onClick={() => setShowShortcuts(false)} aria-label="Close shortcuts" />
+          <div className="logbook shortcuts">
+            <div className="logbook-head">
+              <h3>Keyboard shortcuts</h3>
+              <button onClick={() => setShowShortcuts(false)} aria-label="Close">
+                ×
+              </button>
+            </div>
+            <ul className="shortcut-list">
+              <li>
+                <span>New task</span>
+                <kbd>N</kbd>
+              </li>
+              <li>
+                <span>Focus search</span>
+                <kbd>/</kbd>
+              </li>
+              <li>
+                <span>Toggle theme</span>
+                <kbd>D</kbd>
+              </li>
+              <li>
+                <span>Inbox / Today / Upcoming / All</span>
+                <span className="keys">
+                  <kbd>1</kbd>
+                  <kbd>2</kbd>
+                  <kbd>3</kbd>
+                  <kbd>4</kbd>
+                </span>
+              </li>
+              <li>
+                <span>Close panels</span>
+                <kbd>Esc</kbd>
+              </li>
+            </ul>
           </div>
         </div>
       )}
