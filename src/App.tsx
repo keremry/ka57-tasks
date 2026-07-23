@@ -468,7 +468,7 @@ export default function App() {
 
             {visibleTasks.length === 0 ? (
               <div className="empty">
-                <p>No tasks here yet.</p>
+                <p>Nothing here yet.</p>
                 <button onClick={() => setShowComposer(true)}>Add your first task</button>
               </div>
             ) : (
